@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pic.daze.su · 图床</title>
+    <meta name="robots" content="noindex" />
+    <style>
+      :root {
+        --bg: #f7f6f2;
+        --card: #fff;
+        --ink: #1b1b1d;
+        --ink-2: #55555c;
+        --ink-3: #8a8a92;
+        --line: #e6e2d8;
+        --accent: #2f6f4f;
+        color-scheme: light;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #14161a;
+          --card: #1c1f25;
+          --ink: #e8e7e2;
+          --ink-2: #b4b4ae;
+          --ink-3: #7c7c77;
+          --line: #2b2f36;
+          --accent: #74c69d;
+          color-scheme: dark;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 15px/1.7 "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      }
+      .wrap { max-width: 1120px; margin: 0 auto; padding: 0 18px; }
+      header { padding: 34px 0 10px; }
+      h1 { font-size: 22px; margin: 0; letter-spacing: 0.02em; }
+      header p { margin: 6px 0 0; color: var(--ink-3); font-size: 13px; }
+      section { margin: 26px 0 8px; }
+      h2 { font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 12px; font-weight: 600; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+      figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+      figure img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; cursor: zoom-in; background: #ddd; }
+      figcaption { padding: 7px 10px; font-size: 12px; color: var(--ink-3); display: flex; gap: 8px; justify-content: space-between; }
+      .empty { color: var(--ink-3); font-size: 14px; padding: 30px 0; }
+      #box { position: fixed; inset: 0; background: rgba(10, 10, 12, 0.9); display: none; place-items: center; z-index: 50; padding: 4vh 4vw; }
+      #box.on { display: grid; }
+      #box img { max-width: 100%; max-height: 78vh; border-radius: 8px; }
+      #box .bar { display: flex; gap: 14px; justify-content: center; align-items: center; margin-top: 14px; color: #ddd; font-size: 13px; flex-wrap: wrap; }
+      #box a, #box button { color: #e8e7e2; background: rgba(255,255,255,.1); border: 0; border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; text-decoration: none; }
+      footer { color: var(--ink-3); font-size: 12px; padding: 40px 0 50px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <h1>pic.daze.su</h1>
+        <p id="meta">正在读取索引…</p>
+      </header>
+      <div id="gallery"></div>
+      <footer>上传走 SSH 密钥，公网只读。文件名按内容哈希存放，可放心强缓存。</footer>
+    </div>
+
+    <div id="box">
+      <div>
+        <img id="big" alt="" />
+        <div class="bar">
+          <a id="raw" target="_blank" rel="noopener">原图</a>
+          <button id="copy">复制 Markdown</button>
+          <a href="#" id="close">关闭</a>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const gallery = document.getElementById("gallery");
+      const meta = document.getElementById("meta");
+      const box = document.getElementById("box");
+      const big = document.getElementById("big");
+      const raw = document.getElementById("raw");
+      const copyBtn = document.getElementById("copy");
+
+      let current = null;
+
+      const openBox = (item) => {
+        current = item;
+        big.src = item.web;
+        big.alt = item.name ?? "";
+        raw.href = item.raw || item.web;
+        box.classList.add("on");
+      };
+      const closeBox = () => {
+        box.classList.remove("on");
+        big.removeAttribute("src");
+        current = null;
+      };
+      document.getElementById("close").addEventListener("click", (e) => {
+        e.preventDefault();
+        closeBox();
+      });
+      box.addEventListener("click", (e) => {
+        if (e.target === box) closeBox();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") closeBox();
+      });
+      copyBtn.addEventListener("click", async () => {
+        if (!current) return;
+        const md = `![${current.name ?? "image"}](https://pic.daze.su${current.web})`;
+        try {
+          await navigator.clipboard.writeText(md);
+          copyBtn.textContent = "已复制";
+          setTimeout(() => (copyBtn.textContent = "复制 Markdown"), 1500);
+        } catch {
+          copyBtn.textContent = md;
+        }
+      });
+
+      fetch("/index.json", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+        .then((data) => {
+          const items = data.items || [];
+          meta.textContent = `共 ${items.length} 张 · 更新于 ${(data.generated_at || "").slice(0, 10)}`;
+          if (!items.length) {
+            gallery.innerHTML = '<p class="empty">还没有图片。跑一次 upload.py 就会出现在这里。</p>';
+            return;
+          }
+          const groups = new Map();
+          for (const it of items) {
+            const key = it.album || "misc";
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(it);
+          }
+          const frag = document.createDocumentFragment();
+          for (const [album, list] of groups) {
+            const sec = document.createElement("section");
+            const h2 = document.createElement("h2");
+            h2.textContent = album;
+            const grid = document.createElement("div");
+            grid.className = "grid";
+            for (const it of list) {
+              const fig = document.createElement("figure");
+              const img = document.createElement("img");
+              img.loading = "lazy";
+              img.src = it.web;
+              img.alt = it.name ?? "";
+              img.addEventListener("click", () => openBox(it));
+              const cap = document.createElement("figcaption");
+              const size = it.size ? `${(it.size / 1024).toFixed(0)} KB` : "";
+              cap.innerHTML = `<span>${it.name ?? ""}</span><span>${size}</span>`;
+              fig.append(img, cap);
+              grid.append(fig);
+            }
+            sec.append(h2, grid);
+            frag.append(sec);
+          }
+          gallery.append(frag);
+        })
+        .catch(() => {
+          meta.textContent = "索引还没生成";
+          gallery.innerHTML = '<p class="empty">服务器上还没有 index.json。跑一次 upload.py，或手动执行 build_index.py。</p>';
+        });
+    </script>
+  </body>
+</html>
